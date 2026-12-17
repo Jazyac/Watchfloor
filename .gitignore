@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+site/data/*.json
+site/data/*.xml
+state/state.json
+!site/data/.gitkeep
+.DS_Store
+dist/

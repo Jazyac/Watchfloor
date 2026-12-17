@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watchfloor — open early-warning console</title>
+<meta name="description" content="See reported global activity anomalies across open news and sensor data, with evidence attached.">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>WATCHFLOOR</h1>
+    <p>Open early-warning console · Phase 0</p>
+  </div>
+  <div id="freshness" class="freshness">Loading data…</div>
+</header>
+<div id="stale" class="stale" hidden></div>
+<main>
+  <section class="feed" aria-label="Incident feed">
+    <div class="feed-head">
+      <h2>Reported activity clusters</h2>
+      <label>Watchlist
+        <select id="watchlist"></select>
+      </label>
+      <label>Search
+        <input id="search" type="search" placeholder="Place, actor, theme…">
+      </label>
+    </div>
+    <div id="incidents" class="incidents"></div>
+  </section>
+  <section class="map-wrap" aria-label="Map">
+    <div id="map"></div>
+    <div class="map-note">Markers are machine-coded reported locations. Country-level locations are not precise incident points.</div>
+  </section>
+  <aside class="detail" aria-label="Incident detail">
+    <div id="detail"><p class="muted">Select an incident to see score components, reasons, caveats and sources.</p></div>
+  </aside>
+</main>
+<footer>
+  <span>Data: <a href="https://www.gdeltproject.org/" rel="noopener noreferrer">The GDELT Project</a></span>
+  <span>Map: OpenFreeMap © OpenMapTiles · Data from OpenStreetMap</span>
+  <span>Scores are explainable signals, not probabilities or confirmation.</span>
+</footer>
+<script src="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

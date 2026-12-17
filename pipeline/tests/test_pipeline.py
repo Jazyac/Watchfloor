@@ -1,0 +1,70 @@
+import unittest
+
+from pipeline.run import (
+    band_for, batch_timestamps, build_incidents, iso_country,
+    parse_event, parse_lastupdate, safe_url,
+)
+
+
+def event_row(**overrides):
+    row = [""] * 61
+    values = {
+        0: "123", 6: "UKRAINE", 7: "UP", 16: "RUSSIA", 17: "RS",
+        26: "190", 28: "19", 29: "4", 30: "-10", 31: "40", 32: "12",
+        33: "20", 34: "-4.5", 51: "3", 52: "Kharkiv, Ukraine", 53: "UP",
+        54: "UP63", 56: "49.99", 57: "36.23", 59: "20261218000000",
+        60: "https://example.com/story",
+    }
+    values.update(overrides)
+    for idx, value in values.items():
+        row[idx] = value
+    return row
+
+
+class PipelineTests(unittest.TestCase):
+    def test_parse_lastupdate(self):
+        text = (
+            "91845 abc http://data.gdeltproject.org/gdeltv2/20261217114500.export.CSV.zip\n"
+            "107896 def http://data.gdeltproject.org/gdeltv2/20261217114500.mentions.CSV.zip\n"
+            "4224272 ghi http://data.gdeltproject.org/gdeltv2/20261217114500.gkg.csv.zip\n"
+        )
+        parsed = parse_lastupdate(text)
+        self.assertEqual(parsed["export"]["batch"], "20261217114500")
+        self.assertEqual(parsed["gkg"]["size"], 4224272)
+
+    def test_batch_timestamps(self):
+        self.assertEqual(
+            batch_timestamps("20261218003000", 3),
+            ["20261218000000", "20261218001500", "20261218003000"],
+        )
+
+    def test_fips_country_mapping(self):
+        self.assertEqual(iso_country("UP"), "UA")
+        self.assertEqual(iso_country("AS"), "AU")
+        self.assertEqual(iso_country("NZ"), "NZ")
+
+    def test_safe_url_rejects_javascript(self):
+        self.assertIsNone(safe_url("javascript:alert(1)"))
+        self.assertEqual(safe_url("https://example.com/a"), "https://example.com/a")
+
+    def test_parse_and_cluster_event(self):
+        event = parse_event(event_row())
+        self.assertEqual(event["country"], "UA")
+        self.assertEqual(event["rootCode"], "19")
+        mentions = [
+            {"eventId": "123", "mentionTime": "20261218000000", "source": "a.com",
+             "url": "https://a.com/1", "confidence": 90, "docTone": -3.0},
+            {"eventId": "123", "mentionTime": "20261218000000", "source": "b.com",
+             "url": "https://b.com/2", "confidence": 80, "docTone": -5.0},
+        ]
+        incidents = build_incidents([event], mentions)
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["counts"]["independentDomains"], 3)
+        self.assertIn("Fighting reported near Kharkiv", incidents[0]["title"])
+
+    def test_low_volume_cannot_be_high(self):
+        self.assertNotEqual(band_for(95, domains=2, mentions=3), "high")
+
+
+if __name__ == "__main__":
+    unittest.main()
