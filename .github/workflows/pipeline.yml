@@ -43,7 +43,8 @@ jobs:
 
       - name: Ingest GDELT and publish data
         run: python -m pipeline.run --batches 2
-
+        env:
+           FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
       - name: Build static site
         run: python scripts/build_site.py
 
