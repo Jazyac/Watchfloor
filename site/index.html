@@ -13,7 +13,7 @@
 <header>
   <div>
     <h1>WATCHFLOOR</h1>
-    <p>Open early-warning console · Phase 1</p>
+    <p>Open early-warning console · Phase 2</p>
   </div>
   <div id="freshness" class="freshness">Loading data…</div>
 </header>
@@ -22,11 +22,13 @@
   <strong>What am I looking at?</strong>
   <span>News reports from the last 30 minutes, grouped into reported activity clusters, ranked, and cross-checked against disasters, military aircraft and GPS-interference signals.</span>
   <span><b>Tap an incident</b> or a <b>map marker</b> for evidence. Toggle layers on the map; use watchlists, filters or search to narrow.</span>
-  <span class="legend"><i class="dot dot-high"></i>High <i class="dot dot-elevated"></i>Elevated <i class="dot dot-watch"></i>Watch <i class="dot dot-disaster"></i>Disaster <i class="dot dot-aircraft"></i>Aircraft <i class="dot dot-gps"></i>GPS interference</span>
+  <span class="legend"><i class="dot dot-high"></i>High <i class="dot dot-elevated"></i>Elevated <i class="dot dot-watch"></i>Watch <i class="dot dot-disaster"></i>Disaster <i class="dot dot-aircraft"></i>Aircraft <i class="dot dot-gps"></i>GPS interference <i class="dot dot-thermal"></i>Thermal (FIRMS)</span>
 </section>
 <nav class="tabs" aria-label="Views">
   <button class="tab active" data-view="console" type="button">Console</button>
   <button class="tab" data-view="brief" type="button">Brief</button>
+  <button class="tab" data-view="timeline" type="button">Timeline</button>
+  <button class="tab" data-view="graph" type="button">Entity graph</button>
   <button class="tab" data-view="method" type="button">Method &amp; data health</button>
   <a class="tab" href="data/feed.xml">RSS alerts</a>
 </nav>
@@ -62,11 +64,15 @@
         <div class="row">
           <button id="wl-save" type="button">Save watchlist</button>
           <button id="wl-delete" type="button">Delete selected local</button>
+          <button id="wl-export" type="button">Export local</button>
+          <label class="import-label">Import <input id="wl-import" type="file" accept="application/json" hidden></label>
         </div>
         <p class="meta">Stored only in this browser. It filters published incidents; it does not change server ingestion.</p>
       </details>
       <label class="check"><input id="wiki-toggle" type="checkbox"> Live Wikipedia edit attention (uses data)</label>
       <div id="wiki-status" class="meta"></div>
+      <label class="check"><input id="bsky-toggle" type="checkbox"> Live Bluesky attention (unverified, uses data)</label>
+      <div id="bsky-status" class="meta"></div>
     </div>
     <div id="incidents" class="incidents"></div>
   </section>
@@ -77,6 +83,7 @@
       <label><input type="checkbox" id="layer-disasters" checked> Disasters</label>
       <label><input type="checkbox" id="layer-aircraft"> Military aircraft</label>
       <label><input type="checkbox" id="layer-gps"> GPS interference</label>
+      <label><input type="checkbox" id="layer-thermal"> Thermal (FIRMS)</label>
     </div>
     <div class="map-note">Markers are machine-coded reported locations. Country-level locations are not precise incident points. GPS data withholds Ukraine/Russia/Iran/Israel upstream — absence there is not an all-clear.</div>
   </section>
@@ -89,12 +96,21 @@
   <h2>Evidence-linked brief</h2>
   <div id="brief"><p class="muted">Loading brief…</p></div>
 </section>
+<section id="view-timeline" class="page" hidden>
+  <h2>Timeline replay</h2>
+  <div id="timeline"><p class="muted">Loading history…</p></div>
+</section>
+<section id="view-graph" class="page" hidden>
+  <h2>Entity co-mention graph</h2>
+  <p class="muted">Co-mention in news coverage, not proven relationships. Tap a node to search incidents for it.</p>
+  <div id="graph"></div>
+</section>
 <section id="view-method" class="page" hidden>
   <h2>Method &amp; data health</h2>
   <div id="method"></div>
 </section>
 <footer>
-  <span>Data: <a href="https://www.gdeltproject.org/" rel="noopener noreferrer">GDELT</a> · NASA EONET · GDACS · adsb.lol (ODbL) · GPSInterference.com (ODbL) · UCDP (CC BY 4.0) · CelesTrak</span>
+  <span>Data: <a href="https://www.gdeltproject.org/" rel="noopener noreferrer">GDELT</a> · NASA EONET · GDACS · adsb.lol (ODbL) · GPSInterference.com (ODbL) · UCDP (CC BY 4.0) · CelesTrak · NASA FIRMS</span>
   <span>Map: OpenFreeMap © OpenMapTiles · Data from OpenStreetMap</span>
   <span>Scores are explainable signals, not probabilities or confirmation.</span>
 </footer>

@@ -1,7 +1,7 @@
 const state = {
   incidents: [], watchlists: [], localWatchlists: [], selectedId: null,
-  map: null, markers: [], layers: { disasters: [], aircraft: [], gpsInterference: [], satellites: [] },
-  health: null, brief: null, wiki: { source: null, counts: new Map() },
+  map: null, markers: [], layers: { disasters: [], aircraft: [], gpsInterference: [], satellites: [], thermal: [] },
+  health: null, brief: null, history: null, graph: null, wiki: { source: null, counts: new Map() }, bsky: { socket: null, matches: [] },
 };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -122,6 +122,8 @@ function selectIncident(id, fly, openDetail = true) {
       : `<p class="muted">No matching disaster, aircraft or GPS signal in available feeds. Absence is not evidence nothing happened.</p>`}
     ${pass ? `<p><strong>Next Earth-observation satellite pass:</strong> ${esc(pass.name)} at ${esc(pass.when.toLocaleString())}, max elevation about ${pass.elevation}°.</p>` : ""}
     ${wikiCount ? `<p><strong>Wikipedia attention:</strong> ${wikiCount} related edits since you opened this page. Attention is not evidence.</p>` : ""}
+    ${i.persistence ? `<p class="meta">First seen ${esc(new Date(i.persistence.firstSeen).toLocaleString())} · peak rank ${i.persistence.peakRank}${i.persistence.isNew ? " · new this snapshot" : ` · mentions ${i.persistence.mentionChange >= 0 ? "+" : ""}${i.persistence.mentionChange} since last snapshot`}</p>` : ""}
+    ${(i.framing || []).length ? `<h3>Source-country framing</h3><p>${i.framing.map((f) => `${esc(f.country)}: ${f.sources} source(s), tone ${f.averageTone}`).join(" · ")}</p>` : ""}
     <h3>Why it was flagged</h3>
     <ul>${i.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
     <h3>Themes & entities</h3>
@@ -205,6 +207,18 @@ function renderMarkers(incidents) {
         .setLngLat([g.lon, g.lat]).addTo(state.map));
     }
   }
+  if ($("layer-thermal").checked) {
+    for (const t of state.layers.thermal.slice(0, 1500)) {
+      const el = markerEl("#ff8c42", 9,
+        `FIRMS thermal detection FRP ${t.frp}`, () =>
+        showLayerDetail("NASA FIRMS thermal detection",
+          `<p class="meta">${esc(t.acqDate)} ${esc(t.acqTime)} UTC · ${esc(t.satellite)} · confidence ${esc(t.confidence)}</p>
+           <p>Fire radiative power ${t.frp} MW · brightness ${t.brightness}K · ${esc(t.dayNight)}</p>
+           <p class="muted">Thermal detection is not proof of cause; fires, industry and strikes can look similar.</p>`), "50%");
+      state.markers.push(new maplibregl.Marker({ element: el })
+        .setLngLat([t.lon, t.lat]).addTo(state.map));
+    }
+  }
 }
 
 function renderWatchlistOptions(selected) {
@@ -252,6 +266,8 @@ function switchView(view) {
     t.classList.toggle("active", t.dataset.view === view));
   $("view-console").hidden = view !== "console";
   $("view-brief").hidden = view !== "brief";
+  $("view-timeline").hidden = view !== "timeline";
+  $("view-graph").hidden = view !== "graph";
   $("view-method").hidden = view !== "method";
   if (view === "console" && state.map) setTimeout(() => state.map.resize(), 50);
 }
@@ -280,19 +296,112 @@ function setWikiEnabled(enabled) {
   source.onerror = () => { $("wiki-status").textContent = "Wikipedia stream disconnected."; };
 }
 
+function renderTimeline() {
+  const snapshots = state.history?.snapshots || [];
+  if (!snapshots.length) {
+    $("timeline").innerHTML = `<p class="muted">History is accumulating; snapshots appear every pipeline run.</p>`;
+    return;
+  }
+  $("timeline").innerHTML = `
+    <p class="meta">${snapshots.length} snapshots · baseline ${esc(state.history.baselineStatus)}</p>
+    <input id="timeline-scrub" type="range" min="0" max="${snapshots.length - 1}" value="${snapshots.length - 1}" style="width:100%">
+    <div id="timeline-detail"></div>`;
+  const show = (index) => {
+    const snap = snapshots[index];
+    const prev = snapshots[index - 1];
+    const prevIds = new Set((prev?.incidents || []).map((i) => i.id));
+    $("timeline-detail").innerHTML = `
+      <p><strong>${esc(new Date(snap.at).toLocaleString())}</strong> · ${snap.totals.incidents} incidents · ${snap.totals.elevated} elevated/high · ${snap.totals.mentions} mentions</p>
+      <ol>${snap.incidents.slice(0, 15).map((i) => `<li>${esc(i.title)}
+        <span class="band band-${esc(i.band)}">${esc(i.band)}</span> rank ${i.rank} · ${i.mentions} mentions
+        ${prev && !prevIds.has(i.id) ? `<span class="band band-corroborated">new</span>` : ""}</li>`).join("")}</ol>`;
+  };
+  $("timeline-scrub").addEventListener("input", (e) => show(Number(e.target.value)));
+  show(snapshots.length - 1);
+}
+
+function renderGraph() {
+  const graph = state.graph;
+  if (!graph || !graph.nodes.length) {
+    $("graph").innerHTML = `<p class="muted">No entity graph in this snapshot yet.</p>`;
+    return;
+  }
+  const nodes = graph.nodes.slice(0, 40);
+  const ids = new Set(nodes.map((n) => n.id));
+  const size = 720, centre = size / 2, radius = size / 2 - 90;
+  const pos = new Map(nodes.map((n, i) => {
+    const angle = (i / nodes.length) * Math.PI * 2;
+    return [n.id, [centre + radius * Math.cos(angle), centre + radius * Math.sin(angle)]];
+  }));
+  const colours = { actor: "#ffb454", organisation: "#57c7ff", person: "#7cfc9a", theme: "#c792ff" };
+  $("graph").innerHTML = `<svg viewBox="0 0 ${size} ${size}" style="width:100%;height:auto" role="img" aria-label="Entity co-mention graph">
+    ${graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target)).map((e) => {
+      const [x1, y1] = pos.get(e.source), [x2, y2] = pos.get(e.target);
+      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#22314a" stroke-width="${Math.min(4, e.weight)}"/>`;
+    }).join("")}
+    ${nodes.map((n) => {
+      const [x, y] = pos.get(n.id);
+      return `<g class="graph-node" data-name="${esc(n.id)}" style="cursor:pointer">
+        <circle cx="${x}" cy="${y}" r="${6 + Math.min(14, n.weight * 2)}" fill="${colours[n.kind] || "#93a4bb"}"/>
+        <text x="${x}" y="${y - 16}" fill="#e8eef7" font-size="12" text-anchor="middle">${esc(n.id.slice(0, 28))}</text>
+      </g>`;
+    }).join("")}
+  </svg>`;
+  document.querySelectorAll(".graph-node").forEach((el) =>
+    el.addEventListener("click", () => {
+      switchView("console");
+      $("search").value = el.dataset.name;
+      renderFeed();
+    }));
+}
+
+function setBskyEnabled(enabled) {
+  if (!enabled) {
+    if (state.bsky.socket) state.bsky.socket.close();
+    state.bsky.socket = null;
+    $("bsky-status").textContent = "";
+    return;
+  }
+  const keywords = [...new Set(state.incidents.slice(0, 30).flatMap((i) =>
+    [...i.actors, ...i.entities.organisations, i.location.name]
+      .filter((k) => k && k.length > 3).map((k) => k.toLowerCase())))].slice(0, 60);
+  const socket = new WebSocket(
+    "wss://jetstream2.us-east.bsky.network/subscribe?wantedCollections=app.bsky.feed.post");
+  state.bsky.socket = socket;
+  $("bsky-status").textContent = "Listening to Bluesky firehose for incident keywords…";
+  socket.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      const text = msg.commit?.record?.text || "";
+      const lower = text.toLowerCase();
+      const hit = keywords.find((k) => lower.includes(k));
+      if (!hit || text.length < 20) return;
+      state.bsky.matches.unshift({ hit, text: text.slice(0, 160), did: msg.did });
+      state.bsky.matches = state.bsky.matches.slice(0, 5);
+      $("bsky-status").innerHTML = "Unverified Bluesky matches:<br>" +
+        state.bsky.matches.map((m) => `• [${esc(m.hit)}] ${esc(m.text)}`).join("<br>");
+    } catch { /* ignore malformed stream events */ }
+  };
+  socket.onerror = () => { $("bsky-status").textContent = "Bluesky stream disconnected."; };
+}
+
 async function init() {
   try {
-    const [data, health, watchlists, layers, brief] = await Promise.all([
+    const [data, health, watchlists, layers, brief, history, graph] = await Promise.all([
       loadJson("data/incidents.json"), loadJson("data/health.json"),
       loadJson("config/watchlists.json").catch(() => ({ watchlists: [] })),
       loadJson("data/layers.json").catch(() => ({ disasters: [], aircraft: [], gpsInterference: [], satellites: [] })),
       loadJson("data/brief.json").catch(() => null),
+      loadJson("data/history.json").catch(() => null),
+      loadJson("data/graph.json").catch(() => null),
     ]);
     state.incidents = data.incidents;
     state.watchlists = watchlists.watchlists;
     state.layers = layers;
     state.health = health;
     state.brief = brief;
+    state.history = history;
+    state.graph = graph;
     try {
       state.localWatchlists = JSON.parse(localStorage.getItem("watchfloor-watchlists") || "[]");
     } catch { state.localWatchlists = []; }
@@ -318,7 +427,7 @@ async function init() {
     ["watchlist", "band-filter"].forEach((id) => $(id).addEventListener("change", renderFeed));
     ["search", "min-domains"].forEach((id) => $(id).addEventListener("input", renderFeed));
     $("corroborated-only").addEventListener("change", renderFeed);
-    ["layer-incidents", "layer-disasters", "layer-aircraft", "layer-gps"]
+    ["layer-incidents", "layer-disasters", "layer-aircraft", "layer-gps", "layer-thermal"]
       .forEach((id) => $(id).addEventListener("change", renderFeed));
     $("detail-close").addEventListener("click", () =>
       $("detail-panel").classList.remove("open"));
@@ -346,7 +455,34 @@ async function init() {
       renderFeed();
     });
     $("wiki-toggle").addEventListener("change", (e) => setWikiEnabled(e.target.checked));
+    $("bsky-toggle").addEventListener("change", (e) => setBskyEnabled(e.target.checked));
+    $("wl-export").addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(state.localWatchlists, null, 2)],
+        { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "watchfloor-watchlists.json";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+    $("wl-import").addEventListener("change", async (e) => {
+      try {
+        const imported = JSON.parse(await e.target.files[0].text());
+        if (!Array.isArray(imported)) throw new Error("not a watchlist array");
+        state.localWatchlists = imported.filter((w) => w && w.name).map((w) => ({
+          id: w.id || `local-${Date.now()}-${Math.random()}`,
+          name: String(w.name), local: true,
+          countries: w.countries || [], keywords: w.keywords || [],
+          themes: w.themes || [],
+        }));
+        saveLocalWatchlists();
+        renderWatchlistOptions();
+        renderFeed();
+      } catch { /* ignore invalid import files */ }
+    });
     renderBrief();
+    renderTimeline();
+    renderGraph();
     renderMethod();
     renderFeed();
     if (state.incidents[0]) selectIncident(state.incidents[0].id, false, false);

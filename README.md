@@ -1,7 +1,7 @@
 # Watchfloor
 
 Open-source early-warning console built on GDELT and other open data.
-Phase 1 adds corroboration layers to the GitHub Pages + GitHub Actions
+Phase 2 adds analyst depth on top of Phase 1 corroboration layers to the GitHub Pages + GitHub Actions
 architecture: a scheduled pipeline ingests the newest GDELT 2.0 batches,
 clusters reported activity, cross-checks it against GDACS/NASA EONET
 disasters, adsb.lol military aircraft, GPSInterference cells and UCDP
@@ -53,3 +53,14 @@ aggregate and health JSON is published.
 
 Full product specification: `docs/spec.md`.
 Method and caveats: `docs/method.md`.
+
+## Phase 2
+
+- History snapshots (capped, stored in `state.json` on the data branch),
+  accumulating country baselines, incident persistence and timeline replay.
+- Entity co-mention graph and source-country framing comparison.
+- Optional live Bluesky attention layer in the browser (unverified).
+- NASA FIRMS thermal layer: set a `FIRMS_MAP_KEY` GitHub Actions secret
+  (free key from https://firms.modaps.eosdis.nasa.gov/api/map_key/) and pass
+  it to the pipeline step as an environment variable. Without it the layer
+  reports degraded and everything else still publishes.

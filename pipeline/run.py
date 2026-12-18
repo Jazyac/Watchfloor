@@ -487,6 +487,7 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
     for incident in incidents:
         incident.pop("_sourceUrls", None)
 
+    from pipeline import history as history_module
     from pipeline import layers as layer_module
 
     disasters, eonet_health = layer_module.fetch_eonet()
@@ -496,6 +497,7 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
     gps, gps_health = layer_module.fetch_gps_interference()
     satellites, satellite_health = layer_module.fetch_satellites()
     conflict, conflict_health = layer_module.fetch_conflict_context()
+    thermal, firms_health = layer_module.fetch_firms()
     health_sources.update({
         "nasa-eonet": eonet_health,
         "gdacs": gdacs_health,
@@ -503,8 +505,9 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
         "gps-interference": gps_health,
         "celestrak": satellite_health,
         "ucdp": conflict_health,
+        "nasa-firms": firms_health,
     })
-    layer_module.corroborate(incidents, disasters, aircraft, gps, conflict)
+    layer_module.corroborate(incidents, disasters, aircraft, gps, conflict, thermal)
 
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     data_as_of = datetime.strptime(newest, "%Y%m%d%H%M%S").replace(
@@ -514,7 +517,25 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
             "attribution": "Data: The GDELT Project (gdeltproject.org)"}
 
     aggregates = country_aggregates(events)
+    previous_state = history_module.load_state(state_path)
+    history_state = history_module.apply_baselines_and_persistence(
+        incidents, previous_state, generated_at)
+    history_module.add_framing(incidents)
+    history_module.validate_incidents(incidents)
+    snapshot = history_module.make_snapshot(
+        incidents, aggregates, generated_at, data_as_of)
+    snapshots = (history_state["snapshots"] + [snapshot])[
+        -history_module.MAX_SNAPSHOTS:]
     write_json(out_dir / "incidents.json", {**meta, "incidents": incidents})
+    write_json(out_dir / "history.json", {
+        **meta,
+        "baselineStatus": "accumulating" if history_state["baselineReady"]
+        else "provisional",
+        "snapshotCount": len(snapshots),
+        "snapshots": snapshots,
+    })
+    write_json(out_dir / "graph.json",
+               {**meta, **history_module.build_graph(incidents)})
     write_json(out_dir / "aggregates.json", {**meta, "countries": aggregates})
     write_json(out_dir / "layers.json", {
         **meta,
@@ -523,6 +544,7 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
         "gpsInterference": gps,
         "conflictContext": conflict,
         "satellites": satellites,
+        "thermal": thermal,
     })
     write_json(out_dir / "brief.json",
                {**meta, **layer_module.build_brief(
@@ -536,14 +558,18 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
               "counts": {"events": len(events), "mentions": len(mentions),
                          "incidents": len(incidents),
                          "disasters": len(disasters), "aircraft": len(aircraft),
-                         "gpsCells": len(gps), "satellites": len(satellites)}}
+                         "gpsCells": len(gps), "satellites": len(satellites),
+                         "thermal": len(thermal), "snapshots": len(snapshots)}}
     write_json(out_dir / "health.json", health)
     write_json(out_dir / "manifest.json", {**meta, "files": [
         "incidents.json", "aggregates.json", "layers.json", "brief.json",
-        "feed.xml", "health.json"]})
+        "history.json", "graph.json", "feed.xml", "health.json"]})
 
     state = {"schemaVersion": SCHEMA_VERSION, "lastBatch": newest,
-             "updatedAt": generated_at, "baselineStatus": "provisional"}
+             "updatedAt": generated_at,
+             "baselineStatus": "accumulating" if history_state["baselineReady"]
+             else "provisional",
+             "snapshots": snapshots, "tracked": history_state["tracked"]}
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
     return health
@@ -560,12 +586,12 @@ def publish_previous(out_dir: Path, error: Exception) -> dict:
     """
     payloads = {}
     for name in ("incidents.json", "aggregates.json", "health.json", "manifest.json",
-                 "layers.json", "brief.json"):
+                 "layers.json", "brief.json", "history.json", "graph.json"):
         try:
             payloads[name] = json.loads(
                 fetch(f"{PREVIOUS_DATA_URL}/{name}").decode("utf-8"))
         except Exception:
-            if name in {"layers.json", "brief.json"}:
+            if name in {"layers.json", "brief.json", "history.json", "graph.json"}:
                 continue
             raise
     try:
@@ -598,6 +624,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         health = run(args.batches, args.out, args.state)
     except Exception as err:
+        import traceback
+        traceback.print_exc()
         print(f"Ingestion failed ({err}); republishing previous snapshot",
               file=sys.stderr)
         health = publish_previous(args.out, err)

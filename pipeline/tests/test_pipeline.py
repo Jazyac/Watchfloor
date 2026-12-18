@@ -91,3 +91,51 @@ class LayerTests(unittest.TestCase):
         self.assertIn("[ELEVATED]", rss)
         brief = build_brief([incident], [], "t", "d")
         self.assertIn("1 elevated", brief["headline"])
+
+
+class Phase2Tests(unittest.TestCase):
+    def _incident(self):
+        return {
+            "id": "inc_test", "title": "Fighting reported in Testland",
+            "statusBand": "watch",
+            "location": {"name": "Testland", "countryCode": "TS", "lat": 1.0,
+                         "lon": 2.0, "precision": "country"},
+            "actors": ["Actor A"], "themes": ["ARMEDCONFLICT"],
+            "entities": {"people": ["Person One"], "organisations": ["Org One"]},
+            "counts": {"mentions": 50, "independentDomains": 4},
+            "scores": {"anomaly": 40, "impact": 60, "corroboration": 50,
+                       "recency": 90, "rank": 52},
+            "reasons": ["test", "Anomaly score is provisional"],
+            "caveats": ["Machine-coded"],
+            "sources": [{"domain": "bbc.com", "url": "https://bbc.com/x", "tone": -2.0},
+                        {"domain": "stuff.co.nz", "url": "https://stuff.co.nz/y", "tone": -4.0}],
+        }
+
+    def test_baselines_graph_framing(self):
+        from pipeline.history import (add_framing, apply_baselines_and_persistence,
+                                      build_graph, validate_incidents)
+        snapshots = [{"countryMentions": {"TS": 10 + i},
+                      "incidents": [{"id": "inc_test", "mentions": 40,
+                                     "band": "watch"}]} for i in range(10)]
+        incident = self._incident()
+        result = apply_baselines_and_persistence(
+            [incident], {"snapshots": snapshots, "tracked": {}},
+            "2026-12-18T00:00:00Z")
+        self.assertTrue(result["baselineReady"])
+        self.assertIn("countryZ", incident["baseline"])
+        self.assertEqual(incident["persistence"]["mentionChange"], 10)
+        add_framing([incident])
+        self.assertEqual({f["country"] for f in incident["framing"]}, {"GB", "NZ"})
+        graph = build_graph([incident])
+        self.assertGreaterEqual(len(graph["nodes"]), 3)
+        self.assertTrue(graph["edges"])
+        validate_incidents([incident])
+
+    def test_firms_without_key_degrades(self):
+        import os
+        from unittest.mock import patch
+        from pipeline.layers import fetch_firms
+        with patch.dict(os.environ, {}, clear=True):
+            items, health = fetch_firms()
+        self.assertEqual(items, [])
+        self.assertEqual(health["status"], "degraded")

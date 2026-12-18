@@ -6,8 +6,12 @@ whole publish. Raw upstream payloads are reduced to compact records.
 """
 from __future__ import annotations
 
+import csv as _csv
 import json
 import math
+import sys as _sys
+
+_csv.field_size_limit(min(_sys.maxsize, 2**31 - 1))
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
@@ -289,9 +293,51 @@ def fetch_conflict_context() -> tuple[list[dict], dict]:
         return [], _health("degraded", 0, 0, licence, str(err))
 
 
+def fetch_firms() -> tuple[list[dict], dict]:
+    """NASA FIRMS VIIRS thermal detections; requires FIRMS_MAP_KEY env secret."""
+    import csv
+    import io
+    import os
+    licence = "NASA FIRMS active fire/thermal data, attribution required"
+    key = os.environ.get("FIRMS_MAP_KEY", "").strip()
+    if not key:
+        return [], _health("degraded", 0, 0, licence,
+                           "FIRMS_MAP_KEY secret not configured")
+    url = (f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/"
+           "VIIRS_SNPP_NRT/world/1")
+    try:
+        text = fetch(url, timeout=60, attempts=2).decode("utf-8", "replace")
+        if "Invalid MAP_KEY" in text or text.strip().startswith("Invalid"):
+            return [], _health("degraded", 0, 0, licence, "FIRMS key rejected")
+        rows = list(csv.DictReader(io.StringIO(text)))
+        items = []
+        for row in rows:
+            try:
+                lat, lon = float(row["latitude"]), float(row["longitude"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            items.append({
+                "lat": round(lat, 4), "lon": round(lon, 4),
+                "brightness": safe_float(row.get("bright_ti4", "0")),
+                "frp": safe_float(row.get("frp", "0")),
+                "confidence": clean_text(row.get("confidence", ""), 10),
+                "acqDate": clean_text(row.get("acq_date", ""), 12),
+                "acqTime": clean_text(row.get("acq_time", ""), 8),
+                "satellite": clean_text(row.get("satellite", ""), 20),
+                "dayNight": clean_text(row.get("daynight", ""), 4),
+                "source": "NASA FIRMS",
+            })
+        items.sort(key=lambda i: -i["frp"])
+        return items[:3000], _health("ok", len(rows), len(items), licence)
+    except Exception as err:
+        # Never leak the key through error text.
+        return [], _health("degraded", 0, 0, licence,
+                           str(err).replace(key, "***"))
+
+
 def corroborate(incidents: list[dict], disasters: list[dict],
                 aircraft: list[dict], gps: list[dict],
-                conflict: list[dict]) -> None:
+                conflict: list[dict], thermal: list[dict] | None = None) -> None:
     """Attach nearby-signal corroboration to each incident in place."""
     conflict_by_country = {c["country"].lower(): c for c in conflict}
     for incident in incidents:
@@ -334,6 +380,18 @@ def corroborate(incidents: list[dict], disasters: list[dict],
                     "label": (f"GPS interference reported in {len(nearby_gps)} "
                               f"cells within 250km"),
                     "count": len(nearby_gps),
+                })
+        if thermal and loc.get("lat") is not None:
+            nearby_thermal = [
+                t for t in thermal
+                if haversine_km(loc["lat"], loc["lon"], t["lat"], t["lon"]) <= 50
+            ]
+            if nearby_thermal:
+                signals.append({
+                    "type": "thermal",
+                    "label": (f"{len(nearby_thermal)} NASA FIRMS thermal "
+                              f"detections within 50km"),
+                    "count": len(nearby_thermal),
                 })
         context = conflict_by_country.get((loc.get("name") or "").lower())
         if context:
