@@ -94,3 +94,14 @@ body.simple-map .feed,body.simple-map .detail{display:none}
 body.simple-map main{grid-template-columns:1fr}
 body.simple-map .map-wrap{min-height:calc(100vh - 190px)}
 @media(max-width:640px){.freshness{display:none}.simple-summary h2{font-size:1.75rem}}
+
+body.quiet-terminal{--bg:#0b0f0d;--panel:#121815;--panel2:#171f1a;--line:#243029;--text:#e7ece8;--muted:#98a69d;--accent:#63c98a;--high:#e06c60;--elevated:#d9a45b;--watch:#6fb3a6}
+body.quiet-terminal .howto{background:#0e1411}
+body.quiet-terminal .bar{background:#1d2821}
+body.quiet-terminal .detail a,body.quiet-terminal footer a,body.quiet-terminal .simple-detail a{color:#8fd0a8}
+body.quiet-terminal .simple-nav{background:rgba(11,15,13,.97)}
+body.quiet-terminal .simple-chip.active{color:#0b0f0d}
+body.quiet-terminal h1{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+body.quiet-terminal h1::after{content:"_";color:var(--accent)}
+body.quiet-terminal .simple-label,body.quiet-terminal .band,body.quiet-terminal .simple-date{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+body.quiet-terminal .stale{background:#2e2413;color:#e8c98f}

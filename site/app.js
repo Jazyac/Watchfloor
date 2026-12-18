@@ -584,6 +584,14 @@ async function init() {
 }
 document.querySelectorAll(".tab[data-view]").forEach((t) =>
   t.addEventListener("click", () => switchView(t.dataset.view)));
+function setTheme(theme) {
+  document.body.classList.toggle("quiet-terminal", theme === "quiet-terminal");
+  localStorage.setItem("watchfloor-theme", theme);
+  $("theme-toggle").textContent = theme === "quiet-terminal" ? "Midnight Ops" : "Quiet Terminal";
+}
+$("theme-toggle").addEventListener("click", () =>
+  setTheme(document.body.classList.contains("quiet-terminal") ? "midnight" : "quiet-terminal"));
+setTheme(localStorage.getItem("watchfloor-theme") === "quiet-terminal" ? "quiet-terminal" : "midnight");
 $("mode-toggle").addEventListener("click", () =>
   setMode(state.mode === "simple" ? "advanced" : "simple"));
 $("simple-more").addEventListener("click", () => {
