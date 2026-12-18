@@ -57,3 +57,5 @@ th,td{border-bottom:1px solid var(--line);padding:.5rem;text-align:left;vertical
 .band-corroborated{color:#7cfc9a;margin-left:.35rem}
 .dot-thermal{background:#ff8c42}
 .import-label{display:inline-flex;align-items:center;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:.45rem;padding:.5rem .7rem;cursor:pointer;text-transform:none;letter-spacing:0;font-size:.88rem}
+
+[hidden]{display:none!important}
