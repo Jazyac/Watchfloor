@@ -7,15 +7,18 @@
 <meta name="description" content="See reported global activity anomalies across open news and sensor data, with evidence attached.">
 <link rel="alternate" type="application/rss+xml" title="Watchfloor elevated incidents" href="data/feed.xml">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css">
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="styles.css?v=4">
 </head>
 <body>
 <header>
   <div>
     <h1>WATCHFLOOR</h1>
-    <p>Open early-warning console · Phase 2</p>
+    <p id="tagline">Open early-warning console</p>
   </div>
-  <div id="freshness" class="freshness">Loading data…</div>
+  <div class="header-actions">
+    <div id="freshness" class="freshness">Loading data…</div>
+    <button id="mode-toggle" class="mode-toggle" type="button">Advanced</button>
+  </div>
 </header>
 <div id="stale" class="stale" hidden></div>
 <section class="howto" aria-label="How to use Watchfloor">
@@ -32,6 +35,12 @@
   <button class="tab" data-view="method" type="button">Method &amp; data health</button>
   <a class="tab" href="data/feed.xml">RSS alerts</a>
 </nav>
+<section id="view-simple" class="simple" aria-label="Simple view">
+  <div id="simple-summary" class="simple-summary"><p class="muted">Loading today’s picture…</p></div>
+  <div id="simple-chips" class="simple-chips" aria-label="Watchlists"></div>
+  <div id="simple-cards" class="simple-cards"></div>
+  <button id="simple-more" class="simple-more" type="button" hidden>See more</button>
+</section>
 <main id="view-console">
   <section class="feed" aria-label="Incident feed">
     <div class="feed-head">
@@ -109,6 +118,12 @@
   <h2>Method &amp; data health</h2>
   <div id="method"></div>
 </section>
+<nav id="simple-nav" class="simple-nav" aria-label="Simple navigation">
+  <button type="button" data-simple-nav="today" class="active">●<span>Today</span></button>
+  <button type="button" data-simple-nav="map">◎<span>Map</span></button>
+  <button type="button" data-simple-nav="watchlists">★<span>Watchlists</span></button>
+  <button type="button" data-simple-nav="more">•••<span>More</span></button>
+</nav>
 <footer>
   <span>Data: <a href="https://www.gdeltproject.org/" rel="noopener noreferrer">GDELT</a> · NASA EONET · GDACS · adsb.lol (ODbL) · GPSInterference.com (ODbL) · UCDP (CC BY 4.0) · CelesTrak · NASA FIRMS</span>
   <span>Map: OpenFreeMap © OpenMapTiles · Data from OpenStreetMap</span>
@@ -116,6 +131,6 @@
 </footer>
 <script src="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/satellite.js@5/dist/satellite.min.js"></script>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

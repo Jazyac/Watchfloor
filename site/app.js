@@ -1,7 +1,7 @@
 const state = {
   incidents: [], watchlists: [], localWatchlists: [], selectedId: null,
   map: null, markers: [], layers: { disasters: [], aircraft: [], gpsInterference: [], satellites: [], thermal: [] },
-  health: null, brief: null, history: null, graph: null, wiki: { source: null, counts: new Map() }, bsky: { socket: null, matches: [] },
+  health: null, brief: null, history: null, graph: null, wiki: { source: null, counts: new Map() }, bsky: { socket: null, matches: [] }, simpleWatchlist: '', simpleLimit: 10, mode: 'simple',
 };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -385,6 +385,98 @@ function setBskyEnabled(enabled) {
   socket.onerror = () => { $("bsky-status").textContent = "Bluesky stream disconnected."; };
 }
 
+function simpleLabel(band) {
+  if (band === "high" || band === "elevated") return ["Needs attention", "attention"];
+  if (band === "watch") return ["Worth watching", "watching"];
+  return ["Background", "background"];
+}
+
+function renderSimple() {
+  const watchlist = allWatchlists().find((w) => w.id === state.simpleWatchlist);
+  const incidents = state.incidents.filter((i) => matchesWatchlist(i, watchlist));
+  const attention = incidents.filter((i) => i.statusBand !== "watch").length;
+  const corroborated = incidents.filter((i) => (i.corroboration || []).length).length;
+  const today = new Date().toLocaleDateString(undefined,
+    { weekday: "long", day: "numeric", month: "long" });
+  $("simple-summary").innerHTML = `
+    <p class="simple-date">${esc(today)}</p>
+    <h2>${attention ? `${attention} thing${attention === 1 ? "" : "s"} need${attention === 1 ? "s" : ""} your attention.` : "Nothing urgent right now."}</h2>
+    <p>${incidents.length} reported activity clusters in the last 30 minutes${watchlist ? ` for ${esc(watchlist.name)}` : ""}. ${corroborated} have corroborating open signals. Reported, not confirmed.</p>`;
+  $("simple-chips").innerHTML =
+    `<button class="simple-chip ${!state.simpleWatchlist ? "active" : ""}" data-chip="">All</button>` +
+    allWatchlists().map((w) =>
+      `<button class="simple-chip ${state.simpleWatchlist === w.id ? "active" : ""}" data-chip="${esc(w.id)}">${esc(w.name)}</button>`).join("");
+  document.querySelectorAll("[data-chip]").forEach((chip) =>
+    chip.addEventListener("click", () => {
+      state.simpleWatchlist = chip.dataset.chip;
+      state.simpleLimit = 10;
+      renderSimple();
+    }));
+  const shown = incidents.slice(0, state.simpleLimit);
+  $("simple-cards").innerHTML = shown.length ? shown.map((i) => {
+    const [label, cls] = simpleLabel(i.statusBand);
+    const signals = i.corroboration || [];
+    return `<button class="simple-card" data-simple-id="${esc(i.id)}">
+      <span class="simple-label ${cls}">● ${label}</span>
+      <h3>${esc(i.title)}</h3>
+      <p>${signals.length ? "Corroborating open signals nearby. " : ""}${i.counts.independentDomains >= 3 ? "Reported by several independent outlets." : "Early reporting; treat with care."} Location is machine-coded and approximate.</p>
+      <div class="simple-meta">${i.counts.independentDomains} independent domains · Evidence attached ›</div>
+      <div class="simple-detail" hidden>
+        <h4>Why flagged</h4>
+        <ul>${i.reasons.slice(0, 3).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+        ${signals.length ? `<h4>Corroboration</h4><ul>${signals.map((x) => `<li>${esc(x.label)}</li>`).join("")}</ul>` : ""}
+        <h4>Sources</h4>
+        <ul>${i.sources.slice(0, 5).map((src) => `<li><a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.domain)}</a></li>`).join("")}</ul>
+        <p class="simple-meta">${esc(i.caveats.join(" · "))}</p>
+      </div>
+    </button>`;
+  }).join("") : `<p class="muted">Nothing reported for this watchlist in the current snapshot.</p>`;
+  document.querySelectorAll("[data-simple-id]").forEach((card) =>
+    card.addEventListener("click", (event) => {
+      if (event.target.closest("a")) return;
+      const detail = card.querySelector(".simple-detail");
+      detail.hidden = !detail.hidden;
+    }));
+  $("simple-more").hidden = incidents.length <= state.simpleLimit;
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  localStorage.setItem("watchfloor-mode", mode);
+  document.body.classList.toggle("simple", mode === "simple");
+  document.body.classList.remove("simple-map");
+  $("mode-toggle").textContent = mode === "simple" ? "Advanced" : "Simple";
+  if (mode === "simple") {
+    ["view-console", "view-brief", "view-timeline", "view-graph", "view-method"]
+      .forEach((id) => { $(id).hidden = true; });
+    $("view-simple").hidden = false;
+    renderSimple();
+  } else {
+    $("view-simple").hidden = true;
+    switchView("console");
+  }
+}
+
+function simpleNav(target) {
+  document.querySelectorAll("[data-simple-nav]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.simpleNav === target));
+  document.body.classList.toggle("simple-map", target === "map");
+  if (target === "today" || target === "watchlists") {
+    ["view-console", "view-brief", "view-timeline", "view-graph", "view-method"]
+      .forEach((id) => { $(id).hidden = true; });
+    $("view-simple").hidden = false;
+    renderSimple();
+    if (target === "watchlists") $("simple-chips").scrollIntoView({ behavior: "smooth" });
+  } else if (target === "map") {
+    $("view-simple").hidden = true;
+    switchView("console");
+    if (state.map) setTimeout(() => state.map.resize(), 60);
+  } else if (target === "more") {
+    $("view-simple").hidden = true;
+    switchView("brief");
+  }
+}
+
 async function init() {
   try {
     const [data, health, watchlists, layers, brief, history, graph] = await Promise.all([
@@ -478,6 +570,7 @@ async function init() {
         renderFeed();
       } catch { /* ignore invalid import files */ }
     });
+    renderSimple();
     renderBrief();
     renderTimeline();
     renderGraph();
@@ -491,4 +584,13 @@ async function init() {
 }
 document.querySelectorAll(".tab[data-view]").forEach((t) =>
   t.addEventListener("click", () => switchView(t.dataset.view)));
+$("mode-toggle").addEventListener("click", () =>
+  setMode(state.mode === "simple" ? "advanced" : "simple"));
+$("simple-more").addEventListener("click", () => {
+  state.simpleLimit += 20;
+  renderSimple();
+});
+document.querySelectorAll("[data-simple-nav]").forEach((b) =>
+  b.addEventListener("click", () => simpleNav(b.dataset.simpleNav)));
+setMode(localStorage.getItem("watchfloor-mode") === "advanced" ? "advanced" : "simple");
 init();
