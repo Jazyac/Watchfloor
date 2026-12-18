@@ -303,36 +303,45 @@ def fetch_firms() -> tuple[list[dict], dict]:
     if not key:
         return [], _health("degraded", 0, 0, licence,
                            "FIRMS_MAP_KEY secret not configured")
-    url = (f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/"
-           "VIIRS_SNPP_NRT/world/1")
-    try:
-        text = fetch(url, timeout=60, attempts=2).decode("utf-8", "replace")
-        if "Invalid MAP_KEY" in text or text.strip().startswith("Invalid"):
-            return [], _health("degraded", 0, 0, licence, "FIRMS key rejected")
-        rows = list(csv.DictReader(io.StringIO(text)))
-        items = []
-        for row in rows:
-            try:
-                lat, lon = float(row["latitude"]), float(row["longitude"])
-            except (KeyError, TypeError, ValueError):
+    last_error = "no rows returned"
+    for source in ("VIIRS_NOAA20_NRT", "VIIRS_SNPP_NRT", "MODIS_NRT"):
+        url = (f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/"
+               f"{source}/world/2")
+        try:
+            text = fetch(url, timeout=90, attempts=2).decode("utf-8", "replace")
+            if "Invalid MAP_KEY" in text:
+                return [], _health("degraded", 0, 0, licence,
+                                   "FIRMS key rejected")
+            rows = list(csv.DictReader(io.StringIO(text)))
+            if not rows or "latitude" not in (rows[0] or {}):
+                last_error = (f"{source}: unexpected response "
+                              f"{text[:120]!r}").replace(key, "***")
                 continue
-            items.append({
-                "lat": round(lat, 4), "lon": round(lon, 4),
-                "brightness": safe_float(row.get("bright_ti4", "0")),
-                "frp": safe_float(row.get("frp", "0")),
-                "confidence": clean_text(row.get("confidence", ""), 10),
-                "acqDate": clean_text(row.get("acq_date", ""), 12),
-                "acqTime": clean_text(row.get("acq_time", ""), 8),
-                "satellite": clean_text(row.get("satellite", ""), 20),
-                "dayNight": clean_text(row.get("daynight", ""), 4),
-                "source": "NASA FIRMS",
-            })
-        items.sort(key=lambda i: -i["frp"])
-        return items[:3000], _health("ok", len(rows), len(items), licence)
-    except Exception as err:
-        # Never leak the key through error text.
-        return [], _health("degraded", 0, 0, licence,
-                           str(err).replace(key, "***"))
+            items = []
+            for row in rows:
+                try:
+                    lat, lon = float(row["latitude"]), float(row["longitude"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                items.append({
+                    "lat": round(lat, 4), "lon": round(lon, 4),
+                    "brightness": safe_float(row.get("bright_ti4") or
+                                             row.get("brightness") or "0"),
+                    "frp": safe_float(row.get("frp", "0")),
+                    "confidence": clean_text(row.get("confidence", ""), 10),
+                    "acqDate": clean_text(row.get("acq_date", ""), 12),
+                    "acqTime": clean_text(row.get("acq_time", ""), 8),
+                    "satellite": clean_text(row.get("satellite", ""), 20),
+                    "dayNight": clean_text(row.get("daynight", ""), 4),
+                    "source": "NASA FIRMS",
+                })
+            if items:
+                items.sort(key=lambda i: -i["frp"])
+                return items[:3000], _health("ok", len(rows), len(items), licence)
+            last_error = f"{source}: rows present but none parsed"
+        except Exception as err:
+            last_error = str(err).replace(key, "***")
+    return [], _health("degraded", 0, 0, licence, last_error)
 
 
 def corroborate(incidents: list[dict], disasters: list[dict],
