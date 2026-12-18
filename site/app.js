@@ -431,8 +431,6 @@ async function init() {
       .forEach((id) => $(id).addEventListener("change", renderFeed));
     $("detail-close").addEventListener("click", () =>
       $("detail-panel").classList.remove("open"));
-    document.querySelectorAll(".tab[data-view]").forEach((t) =>
-      t.addEventListener("click", () => switchView(t.dataset.view)));
     $("wl-save").addEventListener("click", () => {
       const name = $("wl-name").value.trim();
       if (!name) return;
@@ -491,4 +489,6 @@ async function init() {
     $("incidents").innerHTML = `<p class="muted" style="padding:1rem">Could not load published data: ${esc(err.message)}. Run the pipeline first.</p>`;
   }
 }
+document.querySelectorAll(".tab[data-view]").forEach((t) =>
+  t.addEventListener("click", () => switchView(t.dataset.view)));
 init();
