@@ -49,7 +49,7 @@ function scoreBar(label, value) {
   return `<div class="score"><span>${label}</span><span class="bar"><i style="width:${value}%"></i></span><strong>${value}</strong></div>`;
 }
 
-function selectIncident(id, fly) {
+function selectIncident(id, fly, openDetail = true) {
   const i = state.incidents.find((x) => x.id === id);
   if (!i) return;
   state.selectedId = id;
@@ -71,6 +71,10 @@ function selectIncident(id, fly) {
     <h3>Caveats</h3>
     <ul>${i.caveats.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>`;
   renderFeed();
+  if (openDetail) {
+    $("detail-panel").classList.add("open");
+    $("detail-panel").scrollTop = 0;
+  }
   if (fly && state.map && i.location.lat !== null) {
     state.map.flyTo({ center: [i.location.lon, i.location.lat], zoom: Math.max(state.map.getZoom(), 4) });
   }
@@ -81,10 +85,17 @@ function renderMarkers(incidents) {
   state.markers.forEach((m) => m.remove());
   state.markers = incidents.filter((i) => i.location.lat !== null).slice(0, 150).map((i) => {
     const el = document.createElement("button");
+    el.type = "button";
+    el.className = "map-marker";
     el.title = i.title;
-    el.setAttribute("aria-label", i.title);
-    el.style.cssText = `width:${10 + i.scores.rank / 8}px;height:${10 + i.scores.rank / 8}px;border-radius:50%;border:2px solid #fff;background:${i.statusBand === "high" ? "#ff5d5d" : i.statusBand === "elevated" ? "#ffb454" : "#57c7ff"};cursor:pointer`;
-    el.addEventListener("click", () => selectIncident(i.id, false));
+    el.setAttribute("aria-label", `Open incident: ${i.title}`);
+    const dotSize = Math.round(12 + i.scores.rank / 6);
+    const colour = i.statusBand === "high" ? "#ff5d5d" : i.statusBand === "elevated" ? "#ffb454" : "#57c7ff";
+    el.innerHTML = `<span style="width:${dotSize}px;height:${dotSize}px;background:${colour}"></span>`;
+    el.addEventListener("click", (event) => {
+      event.stopPropagation();
+      selectIncident(i.id, false);
+    });
     return new maplibregl.Marker({ element: el }).setLngLat([i.location.lon, i.location.lat]).addTo(state.map);
   });
 }
@@ -117,8 +128,10 @@ async function init() {
     }
     $("watchlist").addEventListener("change", renderFeed);
     $("search").addEventListener("input", renderFeed);
+    $("detail-close").addEventListener("click", () =>
+      $("detail-panel").classList.remove("open"));
     renderFeed();
-    if (state.incidents[0]) selectIncident(state.incidents[0].id, false);
+    if (state.incidents[0]) selectIncident(state.incidents[0].id, false, false);
   } catch (err) {
     $("freshness").textContent = "Data unavailable";
     $("incidents").innerHTML = `<p class="muted" style="padding:1rem">Could not load published data: ${esc(err.message)}. Run the pipeline first.</p>`;

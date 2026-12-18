@@ -21,3 +21,18 @@ select,input{background:var(--panel2);color:var(--text);border:1px solid var(--l
 .bar{height:8px;background:#1b2940;border-radius:999px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
 .detail ul{padding-left:1.1rem}.detail a{color:#8fd0ff}footer{display:flex;flex-wrap:wrap;gap:1rem;padding:.65rem 1rem;border-top:1px solid var(--line);color:var(--muted);font-size:.8rem;background:var(--panel)}footer a{color:#8fd0ff}
 @media(max-width:1000px){main{grid-template-columns:1fr}.map-wrap{order:-1;min-height:52vh}.feed,.detail{max-height:none;border:0}.detail{border-top:1px solid var(--line)}}
+.howto{display:flex;flex-wrap:wrap;gap:.45rem 1rem;align-items:center;padding:.7rem 1rem;background:#0a1220;border-bottom:1px solid var(--line);color:var(--muted);font-size:.88rem;line-height:1.45}
+.howto strong{color:var(--text)}
+.legend{display:inline-flex;gap:.35rem;align-items:center}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid #fff;margin-left:.35rem}
+.dot-high{background:var(--high)}.dot-elevated{background:var(--elevated)}.dot-watch{background:var(--watch)}
+.map-marker{width:38px;height:38px;padding:0;border:0;background:transparent;display:grid;place-items:center;cursor:pointer}
+.map-marker span{display:block;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.65)}
+.detail{position:relative}
+.detail-close{display:none;position:absolute;top:.45rem;right:.55rem;width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:1.45rem;line-height:1;cursor:pointer;z-index:3}
+@media(max-width:1000px){
+  .howto{display:grid;gap:.35rem}
+  .detail{position:fixed;left:0;right:0;bottom:0;z-index:20;max-height:76vh;overflow:auto;border-top:1px solid var(--line);border-radius:1rem 1rem 0 0;box-shadow:0 -12px 36px rgba(0,0,0,.55);transform:translateY(105%);transition:transform .22s ease;padding-top:2.7rem}
+  .detail.open{transform:translateY(0)}
+  .detail-close{display:block}
+}
