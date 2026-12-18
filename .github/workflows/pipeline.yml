@@ -1,0 +1,76 @@
+name: Pipeline and Pages deploy
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: watchfloor-pipeline
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore pipeline state from data branch
+        run: |
+          mkdir -p state
+          if git fetch origin data 2>/dev/null; then
+            git show origin/data:state.json > state/state.json || true
+          fi
+
+      - name: Run tests
+        run: python -m unittest discover -s pipeline/tests -v
+
+      - name: Ingest GDELT and publish data
+        run: python -m pipeline.run --batches 2
+
+      - name: Build static site
+        run: python scripts/build_site.py
+
+      - name: Save pipeline state to data branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rm -rf /tmp/watchfloor-state
+          mkdir -p /tmp/watchfloor-state
+          cp state/state.json /tmp/watchfloor-state/state.json
+          cd /tmp/watchfloor-state
+          git init -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state.json
+          git commit -m "Update pipeline state"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin HEAD:data
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
