@@ -57,10 +57,10 @@ CAMEO_ROOT_LABELS = {
 CONFLICT_ROOTS = {"13", "14", "15", "16", "17", "18", "19", "20"}
 
 
-def fetch(url: str, timeout: int = 60) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+def fetch(url: str, timeout: int = 60, attempts: int = 5) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"})
     last_err: Exception | None = None
-    for attempt in range(5):
+    for attempt in range(attempts):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 chunks = []
@@ -74,10 +74,13 @@ def fetch(url: str, timeout: int = 60) -> bytes:
                 if expected and len(data) != int(expected):
                     raise RuntimeError(
                         f"incomplete download: {len(data)} of {expected} bytes")
+                if resp.headers.get("Content-Encoding") == "gzip":
+                    import gzip
+                    data = gzip.decompress(data)
                 return data
         except Exception as err:  # transient upstream failures are expected
             last_err = err
-            if attempt < 4:
+            if attempt < attempts - 1:
                 time.sleep(2 + attempt * 3)
     raise RuntimeError(f"fetch failed for {url}: {last_err}")
 
@@ -484,6 +487,25 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
     for incident in incidents:
         incident.pop("_sourceUrls", None)
 
+    from pipeline import layers as layer_module
+
+    disasters, eonet_health = layer_module.fetch_eonet()
+    gdacs, gdacs_health = layer_module.fetch_gdacs()
+    disasters = gdacs + disasters
+    aircraft, aircraft_health = layer_module.fetch_aircraft()
+    gps, gps_health = layer_module.fetch_gps_interference()
+    satellites, satellite_health = layer_module.fetch_satellites()
+    conflict, conflict_health = layer_module.fetch_conflict_context()
+    health_sources.update({
+        "nasa-eonet": eonet_health,
+        "gdacs": gdacs_health,
+        "adsb-lol": aircraft_health,
+        "gps-interference": gps_health,
+        "celestrak": satellite_health,
+        "ucdp": conflict_health,
+    })
+    layer_module.corroborate(incidents, disasters, aircraft, gps, conflict)
+
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     data_as_of = datetime.strptime(newest, "%Y%m%d%H%M%S").replace(
         tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -491,16 +513,34 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
             "dataAsOf": data_as_of, "batches": timestamps,
             "attribution": "Data: The GDELT Project (gdeltproject.org)"}
 
+    aggregates = country_aggregates(events)
     write_json(out_dir / "incidents.json", {**meta, "incidents": incidents})
-    write_json(out_dir / "aggregates.json",
-               {**meta, "countries": country_aggregates(events)})
-    health = {**meta, "status": "ok", "durationSeconds": round(time.time() - started, 2),
+    write_json(out_dir / "aggregates.json", {**meta, "countries": aggregates})
+    write_json(out_dir / "layers.json", {
+        **meta,
+        "disasters": disasters,
+        "aircraft": aircraft,
+        "gpsInterference": gps,
+        "conflictContext": conflict,
+        "satellites": satellites,
+    })
+    write_json(out_dir / "brief.json",
+               {**meta, **layer_module.build_brief(
+                   incidents, aggregates, generated_at, data_as_of)})
+    (out_dir / "feed.xml").write_text(
+        layer_module.build_rss(incidents, generated_at), encoding="utf-8")
+    degraded = any(s.get("status") == "degraded" for s in health_sources.values())
+    health = {**meta, "status": "degraded" if degraded else "ok",
+              "durationSeconds": round(time.time() - started, 2),
               "sources": health_sources,
               "counts": {"events": len(events), "mentions": len(mentions),
-                         "incidents": len(incidents)}}
+                         "incidents": len(incidents),
+                         "disasters": len(disasters), "aircraft": len(aircraft),
+                         "gpsCells": len(gps), "satellites": len(satellites)}}
     write_json(out_dir / "health.json", health)
     write_json(out_dir / "manifest.json", {**meta, "files": [
-        "incidents.json", "aggregates.json", "health.json"]})
+        "incidents.json", "aggregates.json", "layers.json", "brief.json",
+        "feed.xml", "health.json"]})
 
     state = {"schemaVersion": SCHEMA_VERSION, "lastBatch": newest,
              "updatedAt": generated_at, "baselineStatus": "provisional"}
@@ -519,8 +559,21 @@ def publish_previous(out_dir: Path, error: Exception) -> dict:
     previous data live, clearly marked degraded/stale in health output.
     """
     payloads = {}
-    for name in ("incidents.json", "aggregates.json", "health.json", "manifest.json"):
-        payloads[name] = json.loads(fetch(f"{PREVIOUS_DATA_URL}/{name}").decode("utf-8"))
+    for name in ("incidents.json", "aggregates.json", "health.json", "manifest.json",
+                 "layers.json", "brief.json"):
+        try:
+            payloads[name] = json.loads(
+                fetch(f"{PREVIOUS_DATA_URL}/{name}").decode("utf-8"))
+        except Exception:
+            if name in {"layers.json", "brief.json"}:
+                continue
+            raise
+    try:
+        feed = fetch(f"{PREVIOUS_DATA_URL}/feed.xml").decode("utf-8")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "feed.xml").write_text(feed, encoding="utf-8")
+    except Exception:
+        pass
     health = payloads["health.json"]
     health["status"] = "degraded"
     health["fallback"] = {

@@ -68,3 +68,26 @@ class PipelineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LayerTests(unittest.TestCase):
+    def test_corroboration_and_rss(self):
+        from pipeline.layers import build_brief, build_rss, corroborate, haversine_km
+        self.assertLess(haversine_km(0, 0, 0, 1), 112)
+        incident = {
+            "id": "x1", "title": "Fighting in Testland", "statusBand": "elevated",
+            "location": {"lat": 10.0, "lon": 20.0, "name": "Testland"},
+            "scores": {"rank": 55}, "reasons": ["test"],
+        }
+        corroborate([incident],
+                    [{"title": "Flood", "source": "GDACS", "lat": 10.1,
+                      "lon": 20.1, "url": "https://example.org"}],
+                    [{"flight": "ABC1", "registration": "", "type": "C17",
+                      "lat": 10.2, "lon": 20.2}],
+                    [], [{"country": "Testland", "events": 5,
+                          "latestEventDate": "2026-10-01"}])
+        self.assertEqual(len(incident["corroboration"]), 3)
+        rss = build_rss([incident], "2026-12-18T00:00:00Z")
+        self.assertIn("[ELEVATED]", rss)
+        brief = build_brief([incident], [], "t", "d")
+        self.assertIn("1 elevated", brief["headline"])

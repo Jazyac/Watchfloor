@@ -1,4 +1,8 @@
-const state = { incidents: [], watchlists: [], selectedId: null, map: null, markers: [] };
+const state = {
+  incidents: [], watchlists: [], localWatchlists: [], selectedId: null,
+  map: null, markers: [], layers: { disasters: [], aircraft: [], gpsInterference: [], satellites: [] },
+  health: null, brief: null, wiki: { source: null, counts: new Map() },
+};
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
@@ -8,21 +12,35 @@ async function loadJson(path) {
   return res.json();
 }
 
+function allWatchlists() { return [...state.watchlists, ...state.localWatchlists]; }
+
 function matchesWatchlist(incident, watchlist) {
   if (!watchlist) return true;
-  const countries = new Set(watchlist.countries || []);
-  const themes = new Set(watchlist.themes || []);
+  const countries = new Set((watchlist.countries || []).map((c) => c.toUpperCase()));
+  const themes = watchlist.themes || [];
+  const keywords = (watchlist.keywords || []).map((k) => k.toLowerCase());
   if (countries.size && (countries.has(incident.location.countryCode) ||
       incident.actorCountries.some((c) => countries.has(c)))) return true;
-  if (themes.size && incident.themes.some((t) => [...themes].some((w) => t.includes(w)))) return true;
-  return !countries.size && !themes.size;
+  if (themes.length && incident.themes.some((t) => themes.some((w) => t.includes(w)))) return true;
+  if (keywords.length) {
+    const haystack = [incident.title, incident.location.name, ...incident.actors,
+      ...incident.themes].join(" ").toLowerCase();
+    if (keywords.some((k) => haystack.includes(k))) return true;
+  }
+  return !countries.size && !themes.length && !keywords.length;
 }
 
 function filteredIncidents() {
-  const watchlist = state.watchlists.find((w) => w.id === $("watchlist").value);
+  const watchlist = allWatchlists().find((w) => w.id === $("watchlist").value);
   const q = $("search").value.trim().toLowerCase();
+  const band = $("band-filter").value;
+  const minDomains = Number($("min-domains").value || 0);
+  const corroboratedOnly = $("corroborated-only").checked;
   return state.incidents.filter((incident) => {
     if (!matchesWatchlist(incident, watchlist)) return false;
+    if (band && incident.statusBand !== band) return false;
+    if (incident.counts.independentDomains < minDomains) return false;
+    if (corroboratedOnly && !(incident.corroboration || []).length) return false;
     if (!q) return true;
     const haystack = [incident.title, incident.eventFamily, incident.location.name,
       incident.location.countryCode, ...incident.actors, ...incident.themes,
@@ -37,9 +55,10 @@ function renderFeed() {
     <button class="incident ${i.id === state.selectedId ? "selected" : ""}" data-id="${esc(i.id)}">
       <span class="rank">${i.scores.rank}</span>
       <span class="band band-${esc(i.statusBand)}">${esc(i.statusBand)}</span>
+      ${(i.corroboration || []).length ? `<span class="band band-corroborated">${i.corroboration.length} signals</span>` : ""}
       <h3>${esc(i.title)}</h3>
       <div class="meta">${esc(i.eventFamily)} · ${i.counts.mentions} mentions · ${i.counts.independentDomains} domains · tone ${i.tone.average}</div>
-    </button>`).join("") : `<p class="muted" style="padding:1rem">No incidents match this watchlist/search in the published snapshot.</p>`;
+    </button>`).join("") : `<p class="muted" style="padding:1rem">No incidents match these filters in the published snapshot.</p>`;
   document.querySelectorAll(".incident").forEach((el) =>
     el.addEventListener("click", () => selectIncident(el.dataset.id, true)));
   renderMarkers(incidents);
@@ -49,10 +68,46 @@ function scoreBar(label, value) {
   return `<div class="score"><span>${label}</span><span class="bar"><i style="width:${value}%"></i></span><strong>${value}</strong></div>`;
 }
 
+function nextSatellitePass(incident) {
+  if (!window.satellite || !state.layers.satellites.length ||
+      incident.location.lat === null) return null;
+  const observer = {
+    latitude: satellite.degreesToRadians(incident.location.lat),
+    longitude: satellite.degreesToRadians(incident.location.lon),
+    height: 0,
+  };
+  let best = null;
+  for (const sat of state.layers.satellites.slice(0, 80)) {
+    try {
+      const rec = satellite.json2satrec(sat.omm);
+      for (let minutes = 0; minutes <= 24 * 60; minutes += 4) {
+        const when = new Date(Date.now() + minutes * 60000);
+        const pv = satellite.propagate(rec, when);
+        if (!pv.position) continue;
+        const gmst = satellite.gstime(when);
+        const ecf = satellite.eciToEcf(pv.position, gmst);
+        const look = satellite.ecfToLookAngles(observer, ecf);
+        const elevation = satellite.radiansToDegrees(look.elevation);
+        if (elevation > 15 && (!best || when < best.when)) {
+          best = { name: sat.name, when, elevation: Math.round(elevation) };
+          break;
+        }
+      }
+    } catch { /* skip bad element sets */ }
+  }
+  return best;
+}
+
 function selectIncident(id, fly, openDetail = true) {
   const i = state.incidents.find((x) => x.id === id);
   if (!i) return;
   state.selectedId = id;
+  const signals = i.corroboration || [];
+  const pass = nextSatellitePass(i);
+  const wikiCount = [...state.wiki.counts.entries()]
+    .filter(([title]) => i.entities.people.concat(i.entities.organisations)
+      .some((e) => title.toLowerCase().includes(e.toLowerCase())))
+    .reduce((sum, [, n]) => sum + n, 0);
   $("detail").innerHTML = `
     <span class="band band-${esc(i.statusBand)}">${esc(i.statusBand)}</span>
     <h2>${esc(i.title)}</h2>
@@ -62,6 +117,11 @@ function selectIncident(id, fly, openDetail = true) {
     ${scoreBar("Impact", i.scores.impact)}
     ${scoreBar("Corroboration", i.scores.corroboration)}
     ${scoreBar("Recency", i.scores.recency)}
+    <h3>Corroborating open signals</h3>
+    ${signals.length ? `<ul>${signals.map((s) => `<li>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}</a>` : esc(s.label)}</li>`).join("")}</ul>`
+      : `<p class="muted">No matching disaster, aircraft or GPS signal in available feeds. Absence is not evidence nothing happened.</p>`}
+    ${pass ? `<p><strong>Next Earth-observation satellite pass:</strong> ${esc(pass.name)} at ${esc(pass.when.toLocaleString())}, max elevation about ${pass.elevation}°.</p>` : ""}
+    ${wikiCount ? `<p><strong>Wikipedia attention:</strong> ${wikiCount} related edits since you opened this page. Attention is not evidence.</p>` : ""}
     <h3>Why it was flagged</h3>
     <ul>${i.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
     <h3>Themes & entities</h3>
@@ -80,42 +140,171 @@ function selectIncident(id, fly, openDetail = true) {
   }
 }
 
+function markerEl(colour, size, label, onClick, shape = "50%") {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.className = "map-marker";
+  el.title = label;
+  el.setAttribute("aria-label", label);
+  el.innerHTML = `<span style="width:${size}px;height:${size}px;background:${colour};border-radius:${shape}"></span>`;
+  el.addEventListener("click", (event) => { event.stopPropagation(); onClick(); });
+  return el;
+}
+
+function showLayerDetail(title, bodyHtml) {
+  $("detail").innerHTML = `<h2>${esc(title)}</h2>${bodyHtml}`;
+  $("detail-panel").classList.add("open");
+  $("detail-panel").scrollTop = 0;
+}
+
 function renderMarkers(incidents) {
   if (!state.map || !window.maplibregl) return;
   state.markers.forEach((m) => m.remove());
-  state.markers = incidents.filter((i) => i.location.lat !== null).slice(0, 150).map((i) => {
-    const el = document.createElement("button");
-    el.type = "button";
-    el.className = "map-marker";
-    el.title = i.title;
-    el.setAttribute("aria-label", `Open incident: ${i.title}`);
-    const dotSize = Math.round(12 + i.scores.rank / 6);
-    const colour = i.statusBand === "high" ? "#ff5d5d" : i.statusBand === "elevated" ? "#ffb454" : "#57c7ff";
-    el.innerHTML = `<span style="width:${dotSize}px;height:${dotSize}px;background:${colour}"></span>`;
-    el.addEventListener("click", (event) => {
-      event.stopPropagation();
-      selectIncident(i.id, false);
-    });
-    return new maplibregl.Marker({ element: el }).setLngLat([i.location.lon, i.location.lat]).addTo(state.map);
-  });
+  state.markers = [];
+  if ($("layer-incidents").checked) {
+    for (const i of incidents.filter((x) => x.location.lat !== null).slice(0, 150)) {
+      const colour = i.statusBand === "high" ? "#ff5d5d" : i.statusBand === "elevated" ? "#ffb454" : "#57c7ff";
+      const el = markerEl(colour, Math.round(12 + i.scores.rank / 6),
+        `Open incident: ${i.title}`, () => selectIncident(i.id, false));
+      state.markers.push(new maplibregl.Marker({ element: el })
+        .setLngLat([i.location.lon, i.location.lat]).addTo(state.map));
+    }
+  }
+  if ($("layer-disasters").checked) {
+    for (const d of state.layers.disasters.slice(0, 200)) {
+      const colour = d.alertLevel === "Red" ? "#ff2d78" : d.alertLevel === "Orange" ? "#ff7a45" : "#c792ff";
+      const el = markerEl(colour, 13, `${d.source}: ${d.title}`, () =>
+        showLayerDetail(d.title, `<p class="meta">${esc(d.source)} · ${esc(d.category || d.eventType || "")} ${esc(d.alertLevel || "")}</p>
+          <p>${esc(d.country || "")}</p>
+          ${d.url ? `<p><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Source report</a></p>` : ""}`), "3px");
+      state.markers.push(new maplibregl.Marker({ element: el })
+        .setLngLat([d.lon, d.lat]).addTo(state.map));
+    }
+  }
+  if ($("layer-aircraft").checked) {
+    for (const a of state.layers.aircraft.slice(0, 300)) {
+      const el = markerEl("#7CFC9A", 10,
+        `Military aircraft ${a.flight || a.registration} ${a.type}`, () =>
+        showLayerDetail(`Military aircraft ${a.flight || a.registration || a.hex}`,
+          `<p class="meta">adsb.lol snapshot · ODbL</p>
+           <p>Type ${esc(a.type)} · altitude ${a.altitudeFt} ft · speed ${a.groundSpeedKt} kt · track ${a.track}° · squawk ${esc(a.squawk)}</p>
+           <p class="muted">Coverage depends on receivers and transponders; absence proves nothing.</p>`), "2px");
+      state.markers.push(new maplibregl.Marker({ element: el })
+        .setLngLat([a.lon, a.lat]).addTo(state.map));
+    }
+  }
+  if ($("layer-gps").checked) {
+    for (const g of state.layers.gpsInterference.slice(0, 800)) {
+      const el = markerEl("#ffe14d", 11,
+        `GPS interference ${g.percentBad}% bad`, () =>
+        showLayerDetail("GPS interference cell",
+          `<p class="meta">GPSInterference.com · ${esc(g.date)} · ODbL</p>
+           <p>${g.percentBad}% of sampled aircraft reported low navigation accuracy (${g.badAircraft} bad / ${g.goodAircraft} good).</p>
+           <p class="muted">Low accuracy does not prove jamming or attribution. Ukraine/Russia/Iran/Israel are withheld upstream.</p>`), "50%");
+      state.markers.push(new maplibregl.Marker({ element: el })
+        .setLngLat([g.lon, g.lat]).addTo(state.map));
+    }
+  }
+}
+
+function renderWatchlistOptions(selected) {
+  $("watchlist").innerHTML = `<option value="">All incidents</option>` +
+    allWatchlists().map((w) => `<option value="${esc(w.id)}">${esc(w.name)}${w.local ? " (local)" : ""}</option>`).join("");
+  if (selected) $("watchlist").value = selected;
+}
+
+function saveLocalWatchlists() {
+  localStorage.setItem("watchfloor-watchlists", JSON.stringify(state.localWatchlists));
+}
+
+function renderBrief() {
+  if (!state.brief) return;
+  const b = state.brief;
+  $("brief").innerHTML = `
+    <p class="meta">Generated ${esc(new Date(b.generatedAt).toLocaleString())} · data as of ${esc(new Date(b.dataAsOf).toLocaleString())}</p>
+    <p><strong>${esc(b.headline)}</strong></p>
+    <h3>Top incidents</h3>
+    <ol>${b.topIncidents.map((i) => `<li><button class="linklike" data-brief-id="${esc(i.id)}">${esc(i.title)}</button>
+      <span class="band band-${esc(i.band)}">${esc(i.band)}</span> rank ${i.rank}
+      <div class="meta">${esc(i.reasons.join(" · "))}</div></li>`).join("")}</ol>
+    <h3>Most reported countries</h3>
+    <p>${b.topCountries.map((c) => `${esc(c.countryCode)} (${c.events})`).join(" · ")}</p>
+    <p class="muted">${esc(b.caveat)}</p>`;
+  document.querySelectorAll("[data-brief-id]").forEach((el) =>
+    el.addEventListener("click", () => { switchView("console"); selectIncident(el.dataset.briefId, true); }));
+}
+
+function renderMethod() {
+  const sources = state.health ? Object.entries(state.health.sources) : [];
+  $("method").innerHTML = `
+    <p>Watchfloor groups machine-coded GDELT news events from the last 30 minutes into reported activity clusters and ranks them by anomaly, impact, corroboration and recency. Bands: Watch below 45, Elevated 45–69, High 70+ with minimum source thresholds. Scores are signals, not probabilities or confirmation.</p>
+    <p>Corroboration checks each cluster against GDACS/NASA EONET disasters within 250km, adsb.lol military aircraft within 300km, GPSInterference cells within 250km, and UCDP organised-violence history by country. Satellite passes use CelesTrak Earth-observation elements propagated in your browser.</p>
+    <h3>Source health</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Source</th><th>Status</th><th>Rows kept</th><th>Licence / attribution</th></tr></thead>
+      <tbody>${sources.map(([name, s]) => `<tr><td>${esc(name)}</td><td>${esc(s.status)}${s.error ? ` — ${esc(s.error)}` : ""}</td><td>${s.rowsKept ?? ""}</td><td>${esc(s.licence || "")}</td></tr>`).join("")}</tbody>
+    </table></div>
+    <p class="muted">Derived aircraft/GPS data is published under ODbL share-alike with attribution. Local watchlists never leave this browser.</p>`;
+}
+
+function switchView(view) {
+  document.querySelectorAll(".tab[data-view]").forEach((t) =>
+    t.classList.toggle("active", t.dataset.view === view));
+  $("view-console").hidden = view !== "console";
+  $("view-brief").hidden = view !== "brief";
+  $("view-method").hidden = view !== "method";
+  if (view === "console" && state.map) setTimeout(() => state.map.resize(), 50);
+}
+
+function setWikiEnabled(enabled) {
+  if (!enabled) {
+    if (state.wiki.source) state.wiki.source.close();
+    state.wiki.source = null;
+    $("wiki-status").textContent = "";
+    return;
+  }
+  const source = new EventSource("https://stream.wikimedia.org/v2/stream/recentchange");
+  state.wiki.source = source;
+  $("wiki-status").textContent = "Listening for English Wikipedia edits…";
+  source.onmessage = (event) => {
+    try {
+      const change = JSON.parse(event.data);
+      if (change.wiki !== "enwiki" || change.namespace !== 0 || change.bot ||
+          change.meta?.domain === "canary") return;
+      state.wiki.counts.set(change.title, (state.wiki.counts.get(change.title) || 0) + 1);
+      const top = [...state.wiki.counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
+      $("wiki-status").textContent = "Most edited now: " +
+        top.map(([title, n]) => `${title} (${n})`).join(" · ");
+    } catch { /* ignore malformed stream events */ }
+  };
+  source.onerror = () => { $("wiki-status").textContent = "Wikipedia stream disconnected."; };
 }
 
 async function init() {
   try {
-    const [data, health, watchlists] = await Promise.all([
+    const [data, health, watchlists, layers, brief] = await Promise.all([
       loadJson("data/incidents.json"), loadJson("data/health.json"),
       loadJson("config/watchlists.json").catch(() => ({ watchlists: [] })),
+      loadJson("data/layers.json").catch(() => ({ disasters: [], aircraft: [], gpsInterference: [], satellites: [] })),
+      loadJson("data/brief.json").catch(() => null),
     ]);
     state.incidents = data.incidents;
     state.watchlists = watchlists.watchlists;
-    $("watchlist").innerHTML = `<option value="">All incidents</option>` +
-      state.watchlists.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join("");
+    state.layers = layers;
+    state.health = health;
+    state.brief = brief;
+    try {
+      state.localWatchlists = JSON.parse(localStorage.getItem("watchfloor-watchlists") || "[]");
+    } catch { state.localWatchlists = []; }
+    renderWatchlistOptions();
     const asOf = new Date(data.dataAsOf);
     const ageMinutes = Math.max(0, Math.round((Date.now() - asOf.getTime()) / 60000));
-    $("freshness").innerHTML = `Data as of ${esc(asOf.toLocaleString())}<br>${ageMinutes} min old · ${health.counts.incidents} incidents · pipeline ${health.durationSeconds}s`;
-    if (ageMinutes > 90) {
+    $("freshness").innerHTML = `Data as of ${esc(asOf.toLocaleString())}<br>${ageMinutes} min old · ${health.counts.incidents} incidents · ${health.counts.disasters ?? 0} disasters · ${health.counts.aircraft ?? 0} aircraft`;
+    if (ageMinutes > 90 || health.status === "degraded") {
       $("stale").hidden = false;
-      $("stale").textContent = `Stale data: newest GDELT batch is ${ageMinutes} minutes old. Check Data Health / Actions run status.`;
+      $("stale").textContent = ageMinutes > 90
+        ? `Stale data: newest GDELT batch is ${ageMinutes} minutes old. See Method & data health.`
+        : "Some sources are degraded in this snapshot. See Method & data health for details.";
     }
     if (window.maplibregl) {
       state.map = new maplibregl.Map({
@@ -126,10 +315,39 @@ async function init() {
       state.map.addControl(new maplibregl.NavigationControl(), "top-right");
       state.map.on("load", renderFeed);
     }
-    $("watchlist").addEventListener("change", renderFeed);
-    $("search").addEventListener("input", renderFeed);
+    ["watchlist", "band-filter"].forEach((id) => $(id).addEventListener("change", renderFeed));
+    ["search", "min-domains"].forEach((id) => $(id).addEventListener("input", renderFeed));
+    $("corroborated-only").addEventListener("change", renderFeed);
+    ["layer-incidents", "layer-disasters", "layer-aircraft", "layer-gps"]
+      .forEach((id) => $(id).addEventListener("change", renderFeed));
     $("detail-close").addEventListener("click", () =>
       $("detail-panel").classList.remove("open"));
+    document.querySelectorAll(".tab[data-view]").forEach((t) =>
+      t.addEventListener("click", () => switchView(t.dataset.view)));
+    $("wl-save").addEventListener("click", () => {
+      const name = $("wl-name").value.trim();
+      if (!name) return;
+      const watchlist = {
+        id: `local-${Date.now()}`, name, local: true,
+        countries: $("wl-countries").value.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean),
+        keywords: $("wl-keywords").value.split(",").map((s) => s.trim()).filter(Boolean),
+        themes: [],
+      };
+      state.localWatchlists.push(watchlist);
+      saveLocalWatchlists();
+      renderWatchlistOptions(watchlist.id);
+      renderFeed();
+    });
+    $("wl-delete").addEventListener("click", () => {
+      const id = $("watchlist").value;
+      state.localWatchlists = state.localWatchlists.filter((w) => w.id !== id);
+      saveLocalWatchlists();
+      renderWatchlistOptions();
+      renderFeed();
+    });
+    $("wiki-toggle").addEventListener("change", (e) => setWikiEnabled(e.target.checked));
+    renderBrief();
+    renderMethod();
     renderFeed();
     if (state.incidents[0]) selectIncident(state.incidents[0].id, false, false);
   } catch (err) {

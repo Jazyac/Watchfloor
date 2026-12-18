@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Watchfloor — open early-warning console</title>
 <meta name="description" content="See reported global activity anomalies across open news and sensor data, with evidence attached.">
+<link rel="alternate" type="application/rss+xml" title="Watchfloor elevated incidents" href="data/feed.xml">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css">
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -12,18 +13,24 @@
 <header>
   <div>
     <h1>WATCHFLOOR</h1>
-    <p>Open early-warning console · Phase 0</p>
+    <p>Open early-warning console · Phase 1</p>
   </div>
   <div id="freshness" class="freshness">Loading data…</div>
 </header>
 <div id="stale" class="stale" hidden></div>
 <section class="howto" aria-label="How to use Watchfloor">
   <strong>What am I looking at?</strong>
-  <span>News reports from the last 30 minutes, grouped into reported activity clusters and ranked by how unusual, serious and widely reported they are.</span>
-  <span><b>Tap an incident</b> in the list or a <b>coloured dot</b> on the map to see why it was flagged and its sources. Use a watchlist or search to narrow the list.</span>
-  <span class="legend"><i class="dot dot-high"></i>High <i class="dot dot-elevated"></i>Elevated <i class="dot dot-watch"></i>Watch</span>
+  <span>News reports from the last 30 minutes, grouped into reported activity clusters, ranked, and cross-checked against disasters, military aircraft and GPS-interference signals.</span>
+  <span><b>Tap an incident</b> or a <b>map marker</b> for evidence. Toggle layers on the map; use watchlists, filters or search to narrow.</span>
+  <span class="legend"><i class="dot dot-high"></i>High <i class="dot dot-elevated"></i>Elevated <i class="dot dot-watch"></i>Watch <i class="dot dot-disaster"></i>Disaster <i class="dot dot-aircraft"></i>Aircraft <i class="dot dot-gps"></i>GPS interference</span>
 </section>
-<main>
+<nav class="tabs" aria-label="Views">
+  <button class="tab active" data-view="console" type="button">Console</button>
+  <button class="tab" data-view="brief" type="button">Brief</button>
+  <button class="tab" data-view="method" type="button">Method &amp; data health</button>
+  <a class="tab" href="data/feed.xml">RSS alerts</a>
+</nav>
+<main id="view-console">
   <section class="feed" aria-label="Incident feed">
     <div class="feed-head">
       <h2>Reported activity clusters</h2>
@@ -33,24 +40,66 @@
       <label>Search
         <input id="search" type="search" placeholder="Place, actor, theme…">
       </label>
+      <div class="filter-row">
+        <label>Band
+          <select id="band-filter">
+            <option value="">All bands</option>
+            <option value="high">High</option>
+            <option value="elevated">Elevated</option>
+            <option value="watch">Watch</option>
+          </select>
+        </label>
+        <label>Min domains
+          <input id="min-domains" type="number" min="0" max="50" value="0">
+        </label>
+        <label class="check"><input id="corroborated-only" type="checkbox"> Corroborated only</label>
+      </div>
+      <details class="watchlist-editor">
+        <summary>Create a local watchlist</summary>
+        <label>Name <input id="wl-name" type="text" placeholder="e.g. My region"></label>
+        <label>Country codes (comma separated) <input id="wl-countries" type="text" placeholder="NZ, AU"></label>
+        <label>Keywords / themes (comma separated) <input id="wl-keywords" type="text" placeholder="CYBER, missile"></label>
+        <div class="row">
+          <button id="wl-save" type="button">Save watchlist</button>
+          <button id="wl-delete" type="button">Delete selected local</button>
+        </div>
+        <p class="meta">Stored only in this browser. It filters published incidents; it does not change server ingestion.</p>
+      </details>
+      <label class="check"><input id="wiki-toggle" type="checkbox"> Live Wikipedia edit attention (uses data)</label>
+      <div id="wiki-status" class="meta"></div>
     </div>
     <div id="incidents" class="incidents"></div>
   </section>
   <section class="map-wrap" aria-label="Map">
     <div id="map"></div>
-    <div class="map-note">Markers are machine-coded reported locations. Country-level locations are not precise incident points.</div>
+    <div class="layers" aria-label="Map layers">
+      <label><input type="checkbox" id="layer-incidents" checked> Incidents</label>
+      <label><input type="checkbox" id="layer-disasters" checked> Disasters</label>
+      <label><input type="checkbox" id="layer-aircraft"> Military aircraft</label>
+      <label><input type="checkbox" id="layer-gps"> GPS interference</label>
+    </div>
+    <div class="map-note">Markers are machine-coded reported locations. Country-level locations are not precise incident points. GPS data withholds Ukraine/Russia/Iran/Israel upstream — absence there is not an all-clear.</div>
   </section>
   <aside class="detail" id="detail-panel" aria-label="Incident detail">
     <button id="detail-close" class="detail-close" type="button" aria-label="Close incident detail">×</button>
-    <div id="detail"><p class="muted">Select an incident to see score components, reasons, caveats and sources.</p></div>
+    <div id="detail"><p class="muted">Select an incident to see score components, corroborating signals, reasons, caveats and sources.</p></div>
   </aside>
 </main>
+<section id="view-brief" class="page" hidden>
+  <h2>Evidence-linked brief</h2>
+  <div id="brief"><p class="muted">Loading brief…</p></div>
+</section>
+<section id="view-method" class="page" hidden>
+  <h2>Method &amp; data health</h2>
+  <div id="method"></div>
+</section>
 <footer>
-  <span>Data: <a href="https://www.gdeltproject.org/" rel="noopener noreferrer">The GDELT Project</a></span>
+  <span>Data: <a href="https://www.gdeltproject.org/" rel="noopener noreferrer">GDELT</a> · NASA EONET · GDACS · adsb.lol (ODbL) · GPSInterference.com (ODbL) · UCDP (CC BY 4.0) · CelesTrak</span>
   <span>Map: OpenFreeMap © OpenMapTiles · Data from OpenStreetMap</span>
   <span>Scores are explainable signals, not probabilities or confirmation.</span>
 </footer>
 <script src="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/satellite.js@5/dist/satellite.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
