@@ -105,3 +105,4 @@ body.quiet-terminal h1{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 body.quiet-terminal h1::after{content:"_";color:var(--accent)}
 body.quiet-terminal .simple-label,body.quiet-terminal .band,body.quiet-terminal .simple-date{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 body.quiet-terminal .stale{background:#2e2413;color:#e8c98f}
+@media(max-width:640px){header{flex-wrap:wrap;gap:.5rem}h1{font-size:1rem;letter-spacing:.14em}.header-actions{gap:.45rem}.mode-toggle{padding:.45rem .65rem;font-size:.8rem}}
