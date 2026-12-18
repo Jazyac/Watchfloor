@@ -60,13 +60,24 @@ CONFLICT_ROOTS = {"13", "14", "15", "16", "17", "18", "19", "20"}
 def fetch(url: str, timeout: int = 60) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     last_err: Exception | None = None
-    for attempt in range(3):
+    for attempt in range(5):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return resp.read()
+                chunks = []
+                while True:
+                    chunk = resp.read(64 * 1024)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                data = b"".join(chunks)
+                expected = resp.headers.get("Content-Length")
+                if expected and len(data) != int(expected):
+                    raise RuntimeError(
+                        f"incomplete download: {len(data)} of {expected} bytes")
+                return data
         except Exception as err:  # transient upstream failures are expected
             last_err = err
-            if attempt < 2:
+            if attempt < 4:
                 time.sleep(2 + attempt * 3)
     raise RuntimeError(f"fetch failed for {url}: {last_err}")
 
@@ -403,22 +414,41 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
     for kind, parser, sink in (("export", parse_event, events),
                                ("mentions", parse_mention, mentions)):
         rows_in = rows_kept = 0
+        missing = []
+        succeeded = []
         for ts in timestamps:
             url = BATCH_URL.format(ts=ts, kind=f"{kind}.CSV" if kind != "gkg" else "gkg.csv")
             if ts == newest:
                 url = latest[kind]["url"]
             url = url.replace("http://", "https://", 1)
-            data = fetch(url)
+            try:
+                data = fetch(url)
+            except RuntimeError:
+                # One flaky batch file must not block publishing the rest;
+                # health output records the gap explicitly.
+                missing.append(ts)
+                continue
             md5 = latest[kind]["md5"] if ts == newest else None
-            for row in read_zip_rows(data, md5):
+            try:
+                rows = list(read_zip_rows(data, md5))
+            except Exception:
+                missing.append(ts)
+                continue
+            succeeded.append(ts)
+            for row in rows:
                 rows_in += 1
                 parsed = parser(row)
                 if parsed:
                     sink.append(parsed)
                     rows_kept += 1
+        if not succeeded:
+            raise RuntimeError(f"all GDELT {kind} batches failed: {missing}")
         health_sources[f"gdelt-{kind}"] = {
-            "status": "ok", "rowsIn": rows_in, "rowsKept": rows_kept,
-            "dataAsOf": newest, "licence": "GDELT Project, citation required",
+            "status": "degraded" if missing else "ok",
+            "rowsIn": rows_in, "rowsKept": rows_kept,
+            "missingBatches": missing,
+            "dataAsOf": max(succeeded),
+            "licence": "GDELT Project, citation required",
         }
 
     incidents = build_incidents(events, mentions)
