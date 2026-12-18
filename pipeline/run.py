@@ -509,6 +509,30 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
     return health
 
 
+PREVIOUS_DATA_URL = "https://jazyac.github.io/Watchfloor/data"
+
+
+def publish_previous(out_dir: Path, error: Exception) -> dict:
+    """Republish the last good snapshot when GDELT ingestion fails entirely.
+
+    This keeps site fixes deployable during upstream outages and keeps the
+    previous data live, clearly marked degraded/stale in health output.
+    """
+    payloads = {}
+    for name in ("incidents.json", "aggregates.json", "health.json", "manifest.json"):
+        payloads[name] = json.loads(fetch(f"{PREVIOUS_DATA_URL}/{name}").decode("utf-8"))
+    health = payloads["health.json"]
+    health["status"] = "degraded"
+    health["fallback"] = {
+        "reason": f"GDELT ingestion failed; republished previous snapshot: {error}",
+        "previousGeneratedAt": health.get("generatedAt"),
+    }
+    payloads["health.json"] = health
+    for name, payload in payloads.items():
+        write_json(out_dir / name, payload)
+    return health
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batches", type=int, default=2,
@@ -518,7 +542,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not 1 <= args.batches <= 8:
         parser.error("--batches must be between 1 and 8")
-    health = run(args.batches, args.out, args.state)
+    try:
+        health = run(args.batches, args.out, args.state)
+    except Exception as err:
+        print(f"Ingestion failed ({err}); republishing previous snapshot",
+              file=sys.stderr)
+        health = publish_previous(args.out, err)
+        args.state.parent.mkdir(parents=True, exist_ok=True)
+        if not args.state.exists():
+            args.state.write_text(json.dumps({
+                "schemaVersion": SCHEMA_VERSION,
+                "baselineStatus": "provisional",
+                "fallback": True,
+            }, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(health, indent=2))
     return 0
 
