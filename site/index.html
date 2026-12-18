@@ -7,7 +7,7 @@
 <meta name="description" content="See reported global activity anomalies across open news and sensor data, with evidence attached.">
 <link rel="alternate" type="application/rss+xml" title="Watchfloor elevated incidents" href="data/feed.xml">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 <header>
@@ -17,6 +17,7 @@
   </div>
   <div class="header-actions">
     <div id="freshness" class="freshness">Loading data…</div>
+    <button id="help-button" class="mode-toggle" type="button">? Help</button>
     <button id="theme-toggle" class="mode-toggle" type="button" aria-label="Switch theme">Quiet Terminal</button>
     <button id="mode-toggle" class="mode-toggle" type="button">Advanced</button>
   </div>
@@ -36,6 +37,37 @@
   <button class="tab" data-view="method" type="button">Method &amp; data health</button>
   <a class="tab" href="data/feed.xml">RSS alerts</a>
 </nav>
+<div id="help-overlay" class="help-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
+  <div class="help-card">
+    <button id="help-close" class="help-close" type="button" aria-label="Close help">×</button>
+    <h2 id="help-title">What is Watchfloor?</h2>
+    <p>Watchfloor watches open news and sensor feeds for reported activity that may be forming into a crisis, then shows you what needs attention first — with the evidence attached.</p>
+    <h3>How it helps</h3>
+    <ul>
+      <li><strong>See it early:</strong> unusual reporting volume is flagged before it becomes a headline everywhere.</li>
+      <li><strong>Check it:</strong> each incident is cross-checked against independent signals — disasters, military aircraft, GPS interference, satellite thermal detections and conflict history.</li>
+      <li><strong>Judge it:</strong> sources, reasons and caveats are shown, so you can decide how much to trust a signal.</li>
+    </ul>
+    <h3>Where the data comes from</h3>
+    <ul>
+      <li><strong>GDELT</strong> — global news events and mentions, updated every 15 minutes.</li>
+      <li><strong>GDACS + NASA EONET</strong> — disasters and natural events.</li>
+      <li><strong>adsb.lol + GPSInterference</strong> — military aircraft and GPS interference areas.</li>
+      <li><strong>NASA FIRMS</strong> — satellite thermal/fire detections.</li>
+      <li><strong>UCDP</strong> — historical conflict context. <strong>CelesTrak</strong> — satellite passes.</li>
+    </ul>
+    <p class="muted">Data refreshes about every 30 minutes. Full licences and source health are in Advanced → Method &amp; data health.</p>
+    <h3>How to use it</h3>
+    <ol>
+      <li><strong>Simple mode</strong> (default): read the headline, pick a watchlist chip, tap a card to expand why it was flagged and its sources.</li>
+      <li><strong>Map</strong> shows where signals are. <strong>Watchlists</strong> filter by region or theme. <strong>More</strong> opens the evidence-linked brief.</li>
+      <li><strong>Advanced</strong> (top right) opens the full console: layers, filters, timeline, entity graph and data health.</li>
+      <li>The theme button switches between Midnight Ops and Quiet Terminal. Your choices are remembered on this device.</li>
+    </ol>
+    <h3>Important</h3>
+    <p>Incidents are <strong>reported, not confirmed</strong>. Locations are machine-coded and approximate. No corroborating signal means no match in the available feeds — not proof nothing happened. Scores are signals to investigate, not predictions.</p>
+  </div>
+</div>
 <section id="view-simple" class="simple" aria-label="Simple view">
   <div id="simple-summary" class="simple-summary"><p class="muted">Loading today’s picture…</p></div>
   <div id="simple-chips" class="simple-chips" aria-label="Watchlists"></div>
@@ -132,6 +164,6 @@
 </footer>
 <script src="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/satellite.js@5/dist/satellite.min.js"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

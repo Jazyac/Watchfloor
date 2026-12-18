@@ -106,3 +106,11 @@ body.quiet-terminal h1::after{content:"_";color:var(--accent)}
 body.quiet-terminal .simple-label,body.quiet-terminal .band,body.quiet-terminal .simple-date{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 body.quiet-terminal .stale{background:#2e2413;color:#e8c98f}
 @media(max-width:640px){header{flex-wrap:wrap;gap:.5rem}h1{font-size:1rem;letter-spacing:.14em}.header-actions{gap:.45rem}.mode-toggle{padding:.45rem .65rem;font-size:.8rem}}
+
+.help-overlay{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.68);display:grid;place-items:center;padding:1rem}
+.help-card{position:relative;max-width:640px;max-height:88vh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:22px;padding:1.5rem;line-height:1.55}
+.help-card h2{margin:.2rem 2.5rem .6rem 0}
+.help-card h3{margin:1.2rem 0 .4rem}
+.help-card ul,.help-card ol{padding-left:1.2rem;margin:.4rem 0}
+.help-card li{margin:.35rem 0}
+.help-close{position:absolute;top:.7rem;right:.7rem;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:1.4rem;cursor:pointer}

@@ -592,6 +592,14 @@ function setTheme(theme) {
 $("theme-toggle").addEventListener("click", () =>
   setTheme(document.body.classList.contains("quiet-terminal") ? "midnight" : "quiet-terminal"));
 setTheme(localStorage.getItem("watchfloor-theme") === "quiet-terminal" ? "quiet-terminal" : "midnight");
+$("help-button").addEventListener("click", () => { $("help-overlay").hidden = false; });
+$("help-close").addEventListener("click", () => { $("help-overlay").hidden = true; });
+$("help-overlay").addEventListener("click", (event) => {
+  if (event.target === $("help-overlay")) $("help-overlay").hidden = true;
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") $("help-overlay").hidden = true;
+});
 $("mode-toggle").addEventListener("click", () =>
   setMode(state.mode === "simple" ? "advanced" : "simple"));
 $("simple-more").addEventListener("click", () => {
