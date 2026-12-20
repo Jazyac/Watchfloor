@@ -24,6 +24,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
+# GDELT GKG rows can carry fields far beyond csv's 128 KiB default;
+# without this, one oversized field fails the whole ingestion and the
+# previous snapshot is republished. layers.py sets this too, but it is
+# only imported after GDELT ingestion, so it must be set here as well.
+csv.field_size_limit(min(sys.maxsize, 2**31 - 1))
 LASTUPDATE_URL = "https://data.gdeltproject.org/gdeltv2/lastupdate.txt"
 BATCH_URL = "https://data.gdeltproject.org/gdeltv2/{ts}.{kind}.zip"
 USER_AGENT = "Watchfloor/0.1 (+https://github.com/Jazyac/watchfloor)"
