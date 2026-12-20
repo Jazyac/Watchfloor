@@ -424,23 +424,31 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
         rows_in = rows_kept = 0
         missing = []
         succeeded = []
-        for ts in timestamps:
+        errors = {}
+        # Step back to older batches when the newest files are not yet
+        # published or downloads fail, rather than republishing stale data.
+        candidates = list(reversed(batch_timestamps(newest, batches + 8)))
+        for ts in candidates:
+            if len(succeeded) >= batches:
+                break
             url = BATCH_URL.format(ts=ts, kind=f"{kind}.CSV" if kind != "gkg" else "gkg.csv")
             if ts == newest:
                 url = latest[kind]["url"]
             url = url.replace("http://", "https://", 1)
             try:
                 data = fetch(url)
-            except RuntimeError:
+            except RuntimeError as err:
                 # One flaky batch file must not block publishing the rest;
                 # health output records the gap explicitly.
                 missing.append(ts)
+                errors[ts] = str(err)[:200]
                 continue
             md5 = latest[kind]["md5"] if ts == newest else None
             try:
                 rows = list(read_zip_rows(data, md5))
-            except Exception:
+            except Exception as err:
                 missing.append(ts)
+                errors[ts] = str(err)[:200]
                 continue
             succeeded.append(ts)
             for row in rows:
@@ -450,11 +458,13 @@ def run(batches: int, out_dir: Path, state_path: Path) -> dict:
                     sink.append(parsed)
                     rows_kept += 1
         if not succeeded:
-            raise RuntimeError(f"all GDELT {kind} batches failed: {missing}")
+            raise RuntimeError(
+                f"all GDELT {kind} batches failed: {missing}; errors: {errors}")
         health_sources[f"gdelt-{kind}"] = {
             "status": "degraded" if missing else "ok",
             "rowsIn": rows_in, "rowsKept": rows_kept,
             "missingBatches": missing,
+            "errors": errors,
             "dataAsOf": max(succeeded),
             "licence": "GDELT Project, citation required",
         }
